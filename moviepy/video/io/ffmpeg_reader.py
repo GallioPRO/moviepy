@@ -7,7 +7,38 @@ import warnings
 import numpy as np
 
 from moviepy.config import FFMPEG_BINARY  # ffmpeg, ffmpeg.exe, etc...
-from moviepy.tools import convert_to_seconds, cross_platform_popen_params
+from moviepy.tools import OS_NAME, convert_to_seconds, cross_platform_popen_params
+
+
+WINDOWS_PIPE_SIZE = 1024 * 1024
+
+
+def _popen_frame_reader(cmd, popen_params):
+    """Starts ``cmd`` with a pipe on ``stdout`` that is large enough for frames.
+
+    Same as ``subprocess.Popen(cmd, **popen_params)``, except on Windows.
+    """
+    if OS_NAME != "nt":
+        return sp.Popen(cmd, **popen_params)
+
+    # The default pipe on Windows is so small that reading large frames is slow,
+    # and Popen ignores `pipesize` there, so the pipe is created here.
+    import _winapi
+    import msvcrt
+
+    read_handle, write_handle = _winapi.CreatePipe(None, WINDOWS_PIPE_SIZE)
+    read_fd = msvcrt.open_osfhandle(read_handle, os.O_RDONLY | os.O_BINARY)
+    write_fd = msvcrt.open_osfhandle(write_handle, os.O_BINARY)
+    try:
+        proc = sp.Popen(cmd, **dict(popen_params, stdout=write_fd))
+    except BaseException:
+        os.close(read_fd)
+        raise
+    finally:
+        # only ffmpeg may hold the write end, or the end of the video is never seen
+        os.close(write_fd)
+    proc.stdout = open(read_fd, "rb", popen_params["bufsize"])
+    return proc
 
 
 class FFMPEG_VideoReader:
@@ -124,7 +155,7 @@ class FFMPEG_VideoReader:
                 "stdin": sp.DEVNULL,
             }
         )
-        self.proc = sp.Popen(cmd, **popen_params)
+        self.proc = _popen_frame_reader(cmd, popen_params)
 
         # self.pos represents the (0-indexed) index of the frame that is next in line
         # to be read by self.read_frame().

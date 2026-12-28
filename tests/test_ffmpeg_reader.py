@@ -2,6 +2,7 @@
 
 import os
 import subprocess
+import sys
 import time
 
 import numpy as np
@@ -10,10 +11,12 @@ import pytest
 
 from moviepy.audio.AudioClip import AudioClip
 from moviepy.config import FFMPEG_BINARY
+from moviepy.tools import cross_platform_popen_params
 from moviepy.video.compositing.CompositeVideoClip import clips_array
 from moviepy.video.io.ffmpeg_reader import (
     FFMPEG_VideoReader,
     FFmpegInfosParser,
+    _popen_frame_reader,
     ffmpeg_parse_infos,
 )
 from moviepy.video.io.VideoFileClip import VideoFileClip
@@ -773,6 +776,92 @@ def test_failure_to_release_file(util):
             print("You are not running Windows, because that worked.")
         except OSError:  # More specifically, PermissionError in Python 3.
             print("Yes, on Windows this fails.")
+
+
+def _start(cmd, bufsize=-1):
+    """Start a command the way the reader starts ffmpeg."""
+    popen_params = cross_platform_popen_params(
+        {
+            "bufsize": bufsize,
+            "stdout": subprocess.PIPE,
+            "stderr": subprocess.PIPE,
+            "stdin": subprocess.DEVNULL,
+        }
+    )
+    return _popen_frame_reader(cmd, popen_params)
+
+
+def _lowest_free_fd():
+    fd = os.open(os.devnull, os.O_RDONLY)
+    os.close(fd)
+    return fd
+
+
+def test_frame_pipe_keeps_every_byte_and_sees_the_end():
+    """Bytes that a text mode would change arrive as sent, more than a pipe holds."""
+    data = bytes(range(256)) * 12000 + b"\r\n\x1a\n"
+    code = (
+        "import sys;"
+        "sys.stdout.buffer.write(bytes(range(256)) * 12000 + b'\\r\\n\\x1a\\n')"
+    )
+
+    # like the reader, with a buffer slightly larger than a frame
+    with _start([sys.executable, "-c", code], bufsize=1000100) as proc:
+        frames = list(iter(lambda: proc.stdout.read(1000000), b""))
+    assert [len(frame) for frame in frames] == [1000000] * 3 + [72004]
+    assert b"".join(frames) == data
+    assert proc.returncode == 0
+
+
+def test_close_ends_ffmpeg():
+    """Closing the reader early ends an ffmpeg that still has frames to send."""
+    reader = FFMPEG_VideoReader("media/big_buck_bunny_0_30.webm")
+    proc = reader.proc
+    assert proc.poll() is None
+
+    reader.close()
+    assert proc.returncode is not None
+    assert proc.stdout.closed
+
+
+def test_reader_leaves_no_pipe_open():
+    """Neither repeated seeks nor reading to the end collect open pipes."""
+    before = _lowest_free_fd()
+
+    reader = FFMPEG_VideoReader("media/big_buck_bunny_0_30.webm")
+    for t in (20, 10, 0, 20, 10, 0):
+        reader.get_frame(t)
+    reader.close()
+    assert _lowest_free_fd() <= before
+
+    reader = FFMPEG_VideoReader("media/test_video.mp4")
+    reader.get_frame(4)
+    assert reader.proc.stdout.read() == b""
+    reader.proc.wait()
+    reader.close()
+    assert _lowest_free_fd() <= before
+
+
+def test_failed_start_leaves_no_pipe_open(tmp_path):
+    """A missing ffmpeg raises, and both ends of the pipe are closed."""
+    before = _lowest_free_fd()
+    with pytest.raises(FileNotFoundError):
+        _start([str(tmp_path / "missing")])
+    assert _lowest_free_fd() <= before
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Other systems keep their default pipe")
+def test_frame_pipe_is_large_on_windows():
+    """Half a megabyte fits in the pipe: the writer ends before anything is read."""
+    size = 512 * 1024
+    code = "import sys; sys.stdout.buffer.write(bytes(%d))" % size
+
+    with _start([sys.executable, "-c", code]) as proc:
+        try:
+            assert proc.wait(timeout=30) == 0
+        finally:
+            proc.kill()
+        assert len(proc.stdout.read()) == size
 
 
 if __name__ == "__main__":
