@@ -71,12 +71,14 @@ if IMAGEMAGICK_BINARY == "auto-detect":
                     imagemagick_path = sp.check_output(
                         r'dir /B /O-N "C:\\Program Files\\ImageMagick-*"',
                         shell=True,
+                        stderr=sp.DEVNULL,
                         encoding="utf-8",
                     ).split("\n")[0]
                     IMAGEMAGICK_BINARY = sp.check_output(  # pragma: no cover
                         rf'dir /B /S "C:\Program Files\{imagemagick_path}\\'
                         f'*{imagemagick_filename}"',
                         shell=True,
+                        stderr=sp.DEVNULL,
                         encoding="utf-8",
                     ).split("\n")[0]
                     break

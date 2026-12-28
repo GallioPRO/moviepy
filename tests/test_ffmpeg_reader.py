@@ -2,6 +2,7 @@
 
 import os
 import subprocess
+import sys
 import time
 
 import numpy as np
@@ -10,10 +11,12 @@ import pytest
 
 from moviepy.audio.AudioClip import AudioClip
 from moviepy.config import FFMPEG_BINARY
+from moviepy.tools import cross_platform_popen_params
 from moviepy.video.compositing.CompositeVideoClip import clips_array
 from moviepy.video.io.ffmpeg_reader import (
     FFMPEG_VideoReader,
     FFmpegInfosParser,
+    _popen_frame_reader,
     ffmpeg_parse_infos,
 )
 from moviepy.video.io.VideoFileClip import VideoFileClip
@@ -285,14 +288,14 @@ def test_ffmpeg_parse_infos_metadata_with_attached_pic():
 
 
 def test_ffmpeg_parse_video_rotation():
-    d = ffmpeg_parse_infos("media/rotated-90-degrees.mp4")
-    assert d["video_rotation"] == 90
+    d = ffmpeg_parse_infos("media/rotated-270-degrees.mp4")
+    assert d["video_rotation"] == -90
     assert d["video_size"] == [1920, 1080]
 
 
 def test_correct_video_rotation(util):
     """See https://github.com/Zulko/moviepy/pull/577"""
-    clip = VideoFileClip("media/rotated-90-degrees.mp4").subclip(0.2, 0.4)
+    clip = VideoFileClip("media/rotated-270-degrees.mp4").subclip(0.2, 0.4)
 
     corrected_rotation_filename = os.path.join(
         util.TMP_DIR,
@@ -381,6 +384,7 @@ At least one output file must be specified
     assert d["video_fps"] == 24
     assert d["video_n_frames"] == 3136
     assert d["video_size"] == [768, 576]
+    assert d["video_codec"] == "mjpeg"
     assert d["start"] == 0
     assert d["default_audio_input_number"] == 0
     assert d["default_audio_stream_number"] == 1
@@ -444,6 +448,7 @@ stDim:unit="pixel"/>
     assert streams[0]["stream_number"] == 0
     assert streams[0]["stream_type"] == "video"
     assert streams[0]["size"] == [768, 576]
+    assert streams[0]["codec"] == "mjpeg"
 
     assert streams[0]["metadata"]["creation_time"] == "2015-09-14 14:57:32"
     assert streams[0]["metadata"]["encoder"] == "Photo - JPEG"
@@ -457,6 +462,7 @@ stDim:unit="pixel"/>
     assert streams[1]["language"] == "eng"
     assert streams[1]["stream_number"] == 1
     assert streams[1]["stream_type"] == "audio"
+    assert streams[1]["codec"] == "aac"
 
     assert streams[1]["metadata"]["creation_time"] == "2015-09-14 14:57:33"
     assert streams[1]["metadata"]["timecode"] == "00:00:00:00"
@@ -468,6 +474,7 @@ stDim:unit="pixel"/>
     assert streams[2]["language"] == "eng"
     assert streams[2]["stream_number"] == 2
     assert streams[2]["stream_type"] == "data"
+    assert streams[2]["codec"] == "none"
 
     assert streams[2]["metadata"]["creation_time"] == "2015-09-14 14:58:24"
     assert streams[2]["metadata"]["timecode"] == "00:00:00:00"
@@ -479,7 +486,7 @@ def test_not_default_audio_stream_audio_bitrate():
   Metadata:
     encoder         : Lavf57.19.100
   Duration: 00:00:30.61, start: 0.000000, bitrate: 387 kb/s
-    Stream #0:0: Video: ..., 30 tbr, 60 tbc
+    Stream #0:0: Video: h264, ..., 30 tbr, 60 tbc
     Stream #0:1: Audio: aac (LC) (...), 48000 Hz, stereo, fltp, 139 kb/s
 """
 
@@ -499,7 +506,7 @@ def test_stream_deidentation_not_raises_error():
     compatible_brands: isomiso2avc1mp41
     encoder         : Lavf58.12.100
   Duration: 01:00:00.00, start: 0.000000, bitrate: 1222 kb/s
-  Stream #0:0(und): Video: ..., 30 tbr, 60 tbc
+  Stream #0:0(und): Video: h264, ..., 30 tbr, 60 tbc
     Metadata:
       handler_name    : VideoHandler
       vendor_id       : [0][0][0][0]
@@ -515,7 +522,7 @@ def test_stream_square_brackets():
     infos = """
 Input #0, mpeg, from 'clip.mp4':
   Duration: 00:02:15.00, start: 52874.498178, bitrate: 266 kb/s
-    Stream #0:0[0x1e0]: Video: ..., 25 tbr, 90k tbn, 50 tbc
+    Stream #0:0[0x1e0]: Video: h264, ..., 25 tbr, 90k tbn, 50 tbc
     Stream #0:1[0x1c0]: Audio: mp2, 0 channels, s16p
 At least one output file must be specified"""
 
@@ -525,6 +532,38 @@ At least one output file must be specified"""
     assert len(d["inputs"][0]["streams"]) == 2
     assert d["inputs"][0]["streams"][0]["language"] is None
     assert d["inputs"][0]["streams"][1]["language"] is None
+
+
+def test_stream_square_brackets_and_language():
+    infos = """
+Input #0, mpeg, from 'clip.mp4':
+  Duration: 00:02:15.00, start: 52874.498178, bitrate: 266 kb/s
+    Stream #0:0[0x1e0](eng): Video: h264, ..., 25 tbr, 90k tbn, 50 tbc
+    Stream #0:1[0x1c0](und): Audio: mp2, 0 channels, s16p
+At least one output file must be specified"""
+
+    d = FFmpegInfosParser(infos, "clip.mp4").parse()
+
+    assert d
+    assert len(d["inputs"][0]["streams"]) == 2
+    assert d["inputs"][0]["streams"][0]["language"] == "eng"
+    assert d["inputs"][0]["streams"][1]["language"] is None
+
+
+def test_stream_missing_audio_bitrate():
+    infos = """
+Input #0, mpeg, from 'clip.mp4':
+  Duration: 00:02:15.00, start: 52874.498178, bitrate: 266 kb/s
+    Stream #0:0[0x1e0]: Video: h264, ..., 25 tbr, 90k tbn, 50 tbc
+    Stream #0:1[0x1c0]: Audio: mp2, 0 channels, s16p
+At least one output file must be specified"""
+
+    d = FFmpegInfosParser(infos, "clip.mp4").parse()
+
+    assert d
+    assert len(d["inputs"][0]["streams"]) == 2
+    assert d["audio_found"]
+    assert d["audio_bitrate"] is None
 
 
 def test_sequential_frame_pos():
@@ -737,6 +776,92 @@ def test_failure_to_release_file(util):
             print("You are not running Windows, because that worked.")
         except OSError:  # More specifically, PermissionError in Python 3.
             print("Yes, on Windows this fails.")
+
+
+def _start(cmd, bufsize=-1):
+    """Start a command the way the reader starts ffmpeg."""
+    popen_params = cross_platform_popen_params(
+        {
+            "bufsize": bufsize,
+            "stdout": subprocess.PIPE,
+            "stderr": subprocess.PIPE,
+            "stdin": subprocess.DEVNULL,
+        }
+    )
+    return _popen_frame_reader(cmd, popen_params)
+
+
+def _lowest_free_fd():
+    fd = os.open(os.devnull, os.O_RDONLY)
+    os.close(fd)
+    return fd
+
+
+def test_frame_pipe_keeps_every_byte_and_sees_the_end():
+    """Bytes that a text mode would change arrive as sent, more than a pipe holds."""
+    data = bytes(range(256)) * 12000 + b"\r\n\x1a\n"
+    code = (
+        "import sys;"
+        "sys.stdout.buffer.write(bytes(range(256)) * 12000 + b'\\r\\n\\x1a\\n')"
+    )
+
+    # like the reader, with a buffer slightly larger than a frame
+    with _start([sys.executable, "-c", code], bufsize=1000100) as proc:
+        frames = list(iter(lambda: proc.stdout.read(1000000), b""))
+    assert [len(frame) for frame in frames] == [1000000] * 3 + [72004]
+    assert b"".join(frames) == data
+    assert proc.returncode == 0
+
+
+def test_close_ends_ffmpeg():
+    """Closing the reader early ends an ffmpeg that still has frames to send."""
+    reader = FFMPEG_VideoReader("media/big_buck_bunny_0_30.webm")
+    proc = reader.proc
+    assert proc.poll() is None
+
+    reader.close()
+    assert proc.returncode is not None
+    assert proc.stdout.closed
+
+
+def test_reader_leaves_no_pipe_open():
+    """Neither repeated seeks nor reading to the end collect open pipes."""
+    before = _lowest_free_fd()
+
+    reader = FFMPEG_VideoReader("media/big_buck_bunny_0_30.webm")
+    for t in (20, 10, 0, 20, 10, 0):
+        reader.get_frame(t)
+    reader.close()
+    assert _lowest_free_fd() <= before
+
+    reader = FFMPEG_VideoReader("media/test_video.mp4")
+    reader.get_frame(4)
+    assert reader.proc.stdout.read() == b""
+    reader.proc.wait()
+    reader.close()
+    assert _lowest_free_fd() <= before
+
+
+def test_failed_start_leaves_no_pipe_open(tmp_path):
+    """A missing ffmpeg raises, and both ends of the pipe are closed."""
+    before = _lowest_free_fd()
+    with pytest.raises(FileNotFoundError):
+        _start([str(tmp_path / "missing")])
+    assert _lowest_free_fd() <= before
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Other systems keep their default pipe")
+def test_frame_pipe_is_large_on_windows():
+    """Half a megabyte fits in the pipe: the writer ends before anything is read."""
+    size = 512 * 1024
+    code = "import sys; sys.stdout.buffer.write(bytes(%d))" % size
+
+    with _start([sys.executable, "-c", code]) as proc:
+        try:
+            assert proc.wait(timeout=30) == 0
+        finally:
+            proc.kill()
+        assert len(proc.stdout.read()) == size
 
 
 if __name__ == "__main__":

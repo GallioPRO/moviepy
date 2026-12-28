@@ -7,7 +7,38 @@ import warnings
 import numpy as np
 
 from moviepy.config import FFMPEG_BINARY  # ffmpeg, ffmpeg.exe, etc...
-from moviepy.tools import convert_to_seconds, cross_platform_popen_params
+from moviepy.tools import OS_NAME, convert_to_seconds, cross_platform_popen_params
+
+
+WINDOWS_PIPE_SIZE = 1024 * 1024
+
+
+def _popen_frame_reader(cmd, popen_params):
+    """Starts ``cmd`` with a pipe on ``stdout`` that is large enough for frames.
+
+    Same as ``subprocess.Popen(cmd, **popen_params)``, except on Windows.
+    """
+    if OS_NAME != "nt":
+        return sp.Popen(cmd, **popen_params)
+
+    # The default pipe on Windows is so small that reading large frames is slow,
+    # and Popen ignores `pipesize` there, so the pipe is created here.
+    import _winapi
+    import msvcrt
+
+    read_handle, write_handle = _winapi.CreatePipe(None, WINDOWS_PIPE_SIZE)
+    read_fd = msvcrt.open_osfhandle(read_handle, os.O_RDONLY | os.O_BINARY)
+    write_fd = msvcrt.open_osfhandle(write_handle, os.O_BINARY)
+    try:
+        proc = sp.Popen(cmd, **dict(popen_params, stdout=write_fd))
+    except BaseException:
+        os.close(read_fd)
+        raise
+    finally:
+        # only ffmpeg may hold the write end, or the end of the video is never seen
+        os.close(write_fd)
+    proc.stdout = open(read_fd, "rb", popen_params["bufsize"])
+    return proc
 
 
 class FFMPEG_VideoReader:
@@ -37,6 +68,7 @@ class FFMPEG_VideoReader:
         )
         self.fps = infos["video_fps"]
         self.size = infos["video_size"]
+        self.codec = infos["video_codec"]
 
         # ffmpeg automatically rotates videos if rotation information is
         # available, so exchange width and height
@@ -123,7 +155,7 @@ class FFMPEG_VideoReader:
                 "stdin": sp.DEVNULL,
             }
         )
-        self.proc = sp.Popen(cmd, **popen_params)
+        self.proc = _popen_frame_reader(cmd, popen_params)
 
         # self.pos represents the (0-indexed) index of the frame that is next in line
         # to be read by self.read_frame().
@@ -422,21 +454,22 @@ class FFmpegInfosParser:
 
                 # get input number, stream number, language and type
                 main_info_match = re.search(
-                    r"^Stream\s#(\d+):(\d+)[\[(]?(\w+)?[\])]?:\s(\w+):", line.lstrip()
+                    r"^Stream\s#(\d+):(\d+)(?:\[\w+\])?\(?(\w+)?\)?:\s(\w+):\s(\w+)",
+                    line.lstrip(),
                 )
                 (
                     input_number,
                     stream_number,
                     language,
                     stream_type,
+                    codec,
                 ) = main_info_match.groups()
                 input_number = int(input_number)
                 stream_number = int(stream_number)
                 stream_type_lower = stream_type.lower()
 
-                if language is not None:
-                    if language == "und" or language.startswith("0x"):
-                        language = None
+                if language == "und":
+                    language = None
 
                 # start builiding the current stream
                 self._current_stream = {
@@ -444,6 +477,7 @@ class FFmpegInfosParser:
                     "stream_number": stream_number,
                     "stream_type": stream_type_lower,
                     "language": language,
+                    "codec": codec,
                     "default": not self._default_stream_found
                     or line.endswith("(default)"),
                 }
@@ -503,9 +537,13 @@ class FFmpegInfosParser:
                 field, value = self.parse_metadata_field_value(line)
 
                 if self._current_stream["stream_type"] == "video":
-                    field, value = self.video_metadata_type_casting(field, value)
-                    if field == "rotate":
-                        self.result["video_rotation"] = value
+                    if field == "displaymatrix":
+                        match = re.search(
+                            r"rotation of (-?\d+\.\d+) degrees", value.strip()
+                        )
+                        if match is not None:
+                            rotation = float(match.groups()[0])
+                            self.result["video_rotation"] = rotation
 
                 # multiline metadata value parsing
                 if field == "":
@@ -577,12 +615,15 @@ class FFmpegInfosParser:
 
         # not default audio found, assume first audio stream is the default
         if self.result["audio_found"] and not self.result.get("audio_bitrate"):
+
+            self.result["audio_bitrate"] = None
             for streams_input in self.result["inputs"]:
                 for stream in streams_input["streams"]:
                     if stream["stream_type"] == "audio" and stream.get("bitrate"):
                         self.result["audio_bitrate"] = stream["bitrate"]
                         break
-                if self.result.get("audio_bitrate"):
+
+                if self.result["audio_bitrate"] is not None:
                     break
 
         result = self.result
@@ -646,6 +687,8 @@ class FFmpegInfosParser:
         match_bitrate = re.search(r"(\d+) kb/s", line)
         stream_data["bitrate"] = int(match_bitrate.group(1)) if match_bitrate else None
 
+        stream_data["codec"] = re.search(r"Video:\s(\w+)", line).group(1)
+
         # Get the frame rate. Sometimes it's 'tbr', sometimes 'fps', sometimes
         # tbc, and sometimes tbc/2...
         # Current policy: Trust fps first, then tbr unless fps_source is
@@ -684,6 +727,8 @@ class FFmpegInfosParser:
             global_data["video_bitrate"] = stream_data.get("bitrate", None)
         if self._current_stream["default"] or "video_fps" not in self.result:
             global_data["video_fps"] = stream_data["fps"]
+        if self._current_stream["default"] or "video_codec" not in self.result:
+            global_data["video_codec"] = stream_data["codec"]
 
         return (global_data, stream_data)
 
@@ -732,12 +777,6 @@ class FFmpegInfosParser:
         raw_field, raw_value = line.split(":", 1)
         return (raw_field.strip(" "), raw_value.strip(" "))
 
-    def video_metadata_type_casting(self, field, value):
-        """Cast needed video metadata fields to other types than the default str."""
-        if field == "rotate":
-            return (field, float(value))
-        return (field, value)
-
 
 def ffmpeg_parse_infos(
     filename,
@@ -758,6 +797,7 @@ def ffmpeg_parse_infos(
     - ``"video_n_frames"``
     - ``"video_duration"``
     - ``"video_bitrate"``
+    - ``"video_codec"``
     - ``"video_metadata"``
     - ``"audio_found"``
     - ``"audio_fps"``
