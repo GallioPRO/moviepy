@@ -566,6 +566,38 @@ At least one output file must be specified"""
     assert d["audio_bitrate"] is None
 
 
+@pytest.mark.parametrize(
+    "side_data",
+    (
+        "Content Light Level Metadata, MaxCLL=1000, MaxFALL=400",
+        "Mastering Display Metadata, has_primaries:0 has_luminance:1 r(0.0,0.0)",
+        "Ambient Viewing Environment, ambient_illuminance=314.000000",
+        "ICC Profile",
+        "unknown side data type 36 (12 bytes)",
+    ),
+)
+def test_stream_side_data_without_colon(side_data):
+    """Lines as ffmpeg up to 8.0 prints them, for example for HDR10 videos."""
+    infos = f"""Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'clip.mp4':
+  Duration: 00:00:02.00, start: 0.000000, bitrate: 397 kb/s
+  Stream #0:0[0x1](und): Video: h264 (High), yuv420p, 320x180, 25 fps, 25 tbr (default)
+    Metadata:
+      handler_name    : VideoHandler
+    Side data:
+      {side_data}
+      displaymatrix: rotation of 90.00 degrees
+  Stream #0:1[0x2](und): Audio: aac (LC), 48000 Hz, mono, fltp, 69 kb/s (default)
+At least one output file must be specified"""
+
+    d = FFmpegInfosParser(infos, "clip.mp4").parse()
+
+    streams = d["inputs"][0]["streams"]
+    assert [stream["stream_type"] for stream in streams] == ["video", "audio"]
+    assert side_data.split(",")[0] in streams[0]["metadata"]
+    assert d["video_rotation"] == 90
+    assert d["audio_bitrate"] == 69
+
+
 def test_sequential_frame_pos():
     """test_video.mp4 contains 5 frames at 1 fps.
     Each frame is 1x1 pixels and the sequence is Red, Green, Blue, Black, White.
