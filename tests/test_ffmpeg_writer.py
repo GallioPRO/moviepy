@@ -2,17 +2,41 @@
 
 import multiprocessing
 import os
+import subprocess
+import sys
+import tracemalloc
+
+import numpy as np
 
 from PIL import Image
 
 import pytest
 
+from moviepy.audio.io.ffmpeg_audiowriter import FFMPEG_AudioWriter
 from moviepy.video.compositing.concatenate import concatenate_videoclips
-from moviepy.video.io.ffmpeg_writer import ffmpeg_write_image, ffmpeg_write_video
+from moviepy.video.io.ffmpeg_writer import (
+    FFMPEG_VideoWriter,
+    ffmpeg_write_image,
+    ffmpeg_write_video,
+)
 from moviepy.video.io.gif_writers import write_gif
 from moviepy.video.io.VideoFileClip import VideoFileClip
 from moviepy.video.tools.drawing import color_gradient
 from moviepy.video.VideoClip import BitmapClip, ColorClip
+
+
+def _writer_to(writer_class, code, *args):
+    """A writer whose ffmpeg is replaced by a Python program."""
+    writer = writer_class.__new__(writer_class)
+    writer.filename, writer.ext, writer.codec = "a.mp4", "mp4", "x"
+    writer.logfile = None
+    writer.proc = subprocess.Popen(
+        [sys.executable, "-c", code, *args],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+    )
+    return writer
 
 
 @pytest.mark.parametrize(
@@ -257,3 +281,73 @@ def test_write_gif(util, clip_class, opt, loop, with_mask, pixel_format):
         assert b == 255
 
         assert final_clip.duration == (loop or 1) * round(original_clip.duration, 6)
+
+
+def test_write_frame_sends_every_byte(tmp_path):
+    """Every kind of array arrives whole, in the order of rows."""
+    base = np.arange(700 * 900 * 4, dtype="uint32").astype("uint8")
+    frame = base.reshape(700, 900, 4)
+    read_only = frame.copy()
+    read_only.flags.writeable = False
+    frames = [
+        frame,
+        read_only,
+        frame[:, ::-1],  # mirrored
+        frame[100:600, 50:850],  # a part of a larger picture
+        frame[:, :, 2::-1],  # other order of colors, without alpha
+        np.asfortranarray(frame),
+        frame.transpose(1, 0, 2),
+        frame[:2, :2],  # smaller than the buffer of the pipe
+        frame.astype("float64"),
+        frame[:0],
+    ]
+    expected = [f.tobytes() for f in frames]
+    path = tmp_path / "received"
+    code = (
+        "import shutil, sys;"
+        "shutil.copyfileobj(sys.stdin.buffer, open(sys.argv[1], 'wb'))"
+    )
+
+    with _writer_to(FFMPEG_VideoWriter, code, str(path)) as writer:
+        for f in frames:
+            writer.write_frame(f)
+
+    assert path.read_bytes() == b"".join(expected)
+
+
+def test_write_frame_makes_no_copy():
+    frame = np.zeros((1080, 1920, 4), dtype="uint8")
+    code = "import sys; sys.stdin.buffer.read()"
+
+    with _writer_to(FFMPEG_VideoWriter, code) as writer:
+        writer.write_frame(frame)
+        tracemalloc.start()
+        try:
+            writer.write_frame(frame)
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+
+    assert peak < frame.nbytes / 10
+
+
+@pytest.mark.parametrize(
+    ("writer_class", "method"),
+    ((FFMPEG_VideoWriter, "write_frame"), (FFMPEG_AudioWriter, "write_frames")),
+)
+def test_error_output_that_is_not_utf8(writer_class, method):
+    """The reason of a failure is reported, whatever bytes come with it."""
+    code = (
+        "import sys;"
+        "sys.stderr.buffer.write(b'caf\\xe9.mp4: Unknown encoder');"
+        "sys.exit(1)"
+    )
+    writer = _writer_to(writer_class, code)
+    # ffmpeg ends without reading anything, before or while the data is written
+    with pytest.raises(OSError, match="caf\ufffd.mp4: Unknown encoder"):
+        getattr(writer, method)(np.zeros((1000, 1000, 4), dtype="uint8"))
+    writer.close()
+
+
+if __name__ == "__main__":
+    pytest.main()

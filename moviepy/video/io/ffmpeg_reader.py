@@ -447,7 +447,7 @@ class FFmpegInfosParser:
                 else:
                     self._last_metadata_field_added = field
                 self.result["metadata"][field] = value
-            elif line.lstrip().startswith("Stream "):
+            elif line.lstrip().startswith("Stream #"):
                 # exit stream "    Metadata:"
                 if self._current_stream:
                     self._current_input_file["streams"].append(self._current_stream)
@@ -556,8 +556,6 @@ class FFmpegInfosParser:
                 # Chapter data line
                 if self._current_chapter:
                     # there is a previews chapter?
-                    if len(input_chapters) < self._current_chapter["input_number"] + 1:
-                        input_chapters.append([])
                     # include in the chapters by input matrix
                     input_chapters[self._current_chapter["input_number"]].append(
                         self._current_chapter
@@ -569,6 +567,8 @@ class FFmpegInfosParser:
                     line,
                 )
                 input_number, chapter_number, start, end = chapter_data_match.groups()
+                if len(input_chapters) < int(input_number) + 1:
+                    input_chapters.append([])
 
                 # start building the chapter
                 self._current_chapter = {
@@ -774,7 +774,22 @@ class FFmpegInfosParser:
         """Returns a tuple with a metadata field-value pair given a ffmpeg `-i`
         command output line.
         """
-        raw_field, raw_value = line.split(":", 1)
+        # ffmpeg up to 8.0 separates some side data with a comma, for example
+        # "Content Light Level Metadata, MaxCLL=1000"
+        if line.strip().startswith(
+            (
+                "Ambient Viewing Environment,",
+                "Content Light Level Metadata,",
+                "Mastering Display Metadata,",
+            )
+        ):
+            raw_field, raw_value = line.split(",", 1)
+        else:
+            # other side data has only a name, for example "ICC Profile"
+            raw_field, _, raw_value = line.partition(":")
+        # "Display Matrix" since ffmpeg 8.1
+        if raw_field.lower().replace(" ", "") == "displaymatrix":
+            raw_field = "displaymatrix"
         return (raw_field.strip(" "), raw_value.strip(" "))
 
 

@@ -38,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Allow to pass times in `HH:MM:SS` format to `t` argument of `clip.show` method [\#1594](https://github.com/Zulko/moviepy/pull/1594)
 - `TextClip` now raises `ValueError` if none of the `text` or `filename` arguments are specified [\#1842](https://github.com/Zulko/moviepy/pull/1842)
 - `FFMPEG_VideoReader` reads video frames through a pipe of 1 MB on Windows, instead of the small default one
+- `FFMPEG_VideoWriter` sends frames to FFmpeg without copying them first
 
 ### Deprecated <!-- for soon-to-be removed features -->
 - `moviepy.video.fx.all` and `moviepy.audio.fx.all`. Use the fx method directly from the clip instance or import the fx function from `moviepy.video.fx` and `moviepy.audio.fx`. [\#1105](https://github.com/Zulko/moviepy/pull/1105)
@@ -68,7 +69,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fixed audio processing for streams with missing `audio_bitrate` [\#1783](https://github.com/Zulko/moviepy/pull/1783)
 - Fixed parsing language from stream output with square brackets [\#1837](https://github.com/Zulko/moviepy/pull/1837)
 - Fixed the search for ImageMagick on Windows printing error messages of `dir` when MoviePy is imported
-
+- Fixed videos with side data without a colon in the output of FFmpeg up to 8.0, like HDR10 with `MaxCLL`, not being opened
+- Fixed rotated videos being squashed with FFmpeg 8.1 and later, which print `Display Matrix` instead of `displaymatrix`
+- Fixed `.mov` videos with a timecode track not being opened with FFmpeg 9, which prints `Stream group` lines for them
+- Fixed videos with exactly one chapter not being opened (`IndexError`)
+- Fixed the reason of a failed export being hidden by a `UnicodeDecodeError` when the output of FFmpeg isn't valid UTF-8
 
 ## [v2.0.0.dev2](https://github.com/zulko/moviepy/tree/v2.0.0.dev2) (2020-10-05)
 
