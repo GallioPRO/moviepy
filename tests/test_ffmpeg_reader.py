@@ -867,6 +867,31 @@ def test_seeking_beyond_file_end():
     assert reader.pos == 30 * 24 + 1
 
 
+@pytest.mark.parametrize("start_time", (0, 0.2))
+def test_hevc_without_key_frame(start_time):
+    """A recording can start after its only key frame, and is still read."""
+    # 9 frames, cut from a generated video
+    reader = FFMPEG_VideoReader("media/hevc_without_key_frame.mp4", decode_file=False)
+    assert reader.codec == "hevc"
+    assert reader.size == [96, 64]
+    assert reader.n_frames == 9
+
+    reader.initialize(start_time)
+    assert reader.lastread.shape == (64, 96, 3)
+    n_frames = 1 + len(reader.proc.stdout.read()) // (64 * 96 * 3)
+    reader.close()
+    assert n_frames == 9 - reader.fps * start_time
+
+
+@pytest.mark.parametrize("filename", ("test_video.mp4", "big_buck_bunny_0_30.webm"))
+def test_incomplete_frames_only_for_hevc(filename):
+    """FFmpeg returns useless frames of other codecs with this option."""
+    reader = FFMPEG_VideoReader(f"media/{filename}")
+    args = reader.proc.args
+    reader.close()
+    assert "+output_corrupt" not in args
+
+
 def test_release_of_file_via_close(util):
     # Create a random video file.
     red = ColorClip((256, 200), color=(255, 0, 0))

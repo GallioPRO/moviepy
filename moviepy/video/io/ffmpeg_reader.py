@@ -115,9 +115,14 @@ class FFMPEG_VideoReader:
         """
         self.close(delete_lastread=False)  # if any
 
+        # FFmpeg 9 leaves out the HEVC frames up to the next key frame when an
+        # earlier one is missing, and all of them when there is no key frame.
+        # Older versions return them anyway.
+        decoder_args = ["-flags", "+output_corrupt"] if self.codec == "hevc" else []
+
         if start_time != 0:
             offset = min(1, start_time)
-            i_arg = [
+            i_arg = decoder_args + [
                 "-ss",
                 "%.06f" % (start_time - offset),
                 "-i",
@@ -126,7 +131,7 @@ class FFMPEG_VideoReader:
                 "%.06f" % offset,
             ]
         else:
-            i_arg = ["-i", self.filename]
+            i_arg = decoder_args + ["-i", self.filename]
 
         cmd = (
             [FFMPEG_BINARY]
