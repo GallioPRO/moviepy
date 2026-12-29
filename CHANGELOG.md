@@ -74,6 +74,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fixed `.mov` videos with a timecode track not being opened with FFmpeg 9, which prints `Stream group` lines for them
 - Fixed videos with exactly one chapter not being opened (`IndexError`)
 - Fixed the reason of a failed export being hidden by a `UnicodeDecodeError` when the output of FFmpeg isn't valid UTF-8
+- Fixed HEVC videos without a key frame not being opened with FFmpeg 9, and those that start between key frames losing their first frames
 
 ## [v2.0.0.dev2](https://github.com/zulko/moviepy/tree/v2.0.0.dev2) (2020-10-05)
 
