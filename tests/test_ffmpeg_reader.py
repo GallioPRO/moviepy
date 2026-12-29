@@ -618,6 +618,83 @@ At least one output file must be specified"""
     assert metadata["displaymatrix"] == f"rotation of {rotation:.2f} degrees"
 
 
+def test_stream_groups_track_reference():
+    """ffmpeg 9 lists the streams that belong to a timecode track as a group.
+
+    A stream is printed again for every group that it is in.
+    """
+    infos = """Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'clip.mov':
+  Metadata:
+    major_brand     : qt
+  Duration: 00:00:02.00, start: 0.000000, bitrate: 399 kb/s
+  Chapters:
+    Chapter #0:0: start 0.000000, end 1.000000
+      Metadata:
+        title           : One
+    Chapter #0:1: start 1.000000, end 2.000000
+      Metadata:
+        title           : Two
+  Stream group #0:0[0x3]: Track Reference:
+    Stream #0:0[0x1]: Video: h264 (High), yuv420p, 320x180, 314 kb/s, 25 fps (default)
+      Metadata:
+        handler_name    : VideoHandler
+        timecode        : 01:00:00:00
+      Side data:
+        Display Matrix: rotation of 90.00 degrees
+    Stream #0:2[0x3](eng): Data: none (tmcd / 0x64636D74), 0 kb/s
+      Metadata:
+        timecode        : 01:00:00:00
+  Stream group #0:1[0x4]: Track Reference:
+    Stream #0:0[0x1]: Video: h264 (High), yuv420p, 320x180, 314 kb/s, 25 fps (default)
+      Metadata:
+        handler_name    : VideoHandler
+      Side data:
+        Display Matrix: rotation of 90.00 degrees
+    Stream #0:3[0x4]: Data: none (mebx / 0x7862656D), 0 kb/s (default)
+  Stream #0:1[0x2]: Audio: aac (LC), 48000 Hz, mono, fltp, 69 kb/s (default)
+    Metadata:
+      handler_name    : SoundHandler
+At least one output file must be specified"""
+
+    d = FFmpegInfosParser(infos, "clip.mov").parse()
+
+    assert d["video_size"] == [320, 180]
+    assert d["video_fps"] == 25
+    assert d["video_bitrate"] == 314
+    assert d["video_rotation"] == 90
+    assert d["video_n_frames"] == 50
+    assert d["audio_bitrate"] == 69
+    assert d["default_video_stream_number"] == 0
+    assert d["default_audio_stream_number"] == 1
+    assert {s["stream_number"] for s in d["inputs"][0]["streams"]} == {0, 1, 2, 3}
+
+
+def test_stream_groups_sound():
+    """Sound in the format IAMF is also a group, with lines that have no colon."""
+    infos = """Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'clip.mp4':
+  Duration: 00:00:02.00, start: 0.000000, bitrate: 399 kb/s
+  Stream group #0:0[0x1]: IAMF Audio Element: (default)
+    Layer 0: stereo
+      Stream #0:0[0x1]: Audio: opus, 48000 Hz, stereo, fltp, 121 kb/s (default)
+  Stream group #0:1[0x2]: IAMF Mix Presentation:
+    Annotations:
+      en-us           : default_mix_presentation
+    Submix 0:
+      IAMF Audio Element #0:0[0x1]
+        Annotations:
+          en-us           : default
+      Layout #0: stereo
+  Stream #0:1[0x2]: Video: h264 (High), yuv420p, 320x180, 25 fps, 25 tbr (default)
+At least one output file must be specified"""
+
+    d = FFmpegInfosParser(infos, "clip.mp4").parse()
+
+    assert d["video_size"] == [320, 180]
+    assert d["audio_found"]
+    assert d["audio_bitrate"] == 121
+    assert len(d["inputs"][0]["streams"]) == 2
+
+
 def test_sequential_frame_pos():
     """test_video.mp4 contains 5 frames at 1 fps.
     Each frame is 1x1 pixels and the sequence is Red, Green, Blue, Black, White.
