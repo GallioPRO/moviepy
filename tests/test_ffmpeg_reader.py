@@ -598,6 +598,26 @@ At least one output file must be specified"""
     assert d["audio_bitrate"] == 69
 
 
+@pytest.mark.parametrize("field", ("displaymatrix", "Display Matrix"))
+@pytest.mark.parametrize("rotation", (90, 180, -90, 45))
+def test_stream_display_matrix(field, rotation):
+    """ffmpeg 8.1 prints "Display Matrix", older versions "displaymatrix"."""
+    infos = f"""Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'clip.mp4':
+  Duration: 00:00:02.00, start: 0.000000, bitrate: 397 kb/s
+  Stream #0:0[0x1](und): Video: h264 (High), yuv420p, 320x180, 25 fps, 25 tbr (default)
+    Side data:
+      {field}: rotation of {rotation:.2f} degrees
+At least one output file must be specified"""
+
+    d = FFmpegInfosParser(infos, "clip.mp4").parse()
+
+    assert d["video_rotation"] == rotation
+    # turned by the reader, not by the parser
+    assert d["video_size"] == [320, 180]
+    metadata = d["inputs"][0]["streams"][0]["metadata"]
+    assert metadata["displaymatrix"] == f"rotation of {rotation:.2f} degrees"
+
+
 def test_sequential_frame_pos():
     """test_video.mp4 contains 5 frames at 1 fps.
     Each frame is 1x1 pixels and the sequence is Red, Green, Blue, Black, White.

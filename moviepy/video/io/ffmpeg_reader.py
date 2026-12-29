@@ -787,6 +787,9 @@ class FFmpegInfosParser:
         else:
             # other side data has only a name, for example "ICC Profile"
             raw_field, _, raw_value = line.partition(":")
+        # "Display Matrix" since ffmpeg 8.1
+        if raw_field.lower().replace(" ", "") == "displaymatrix":
+            raw_field = "displaymatrix"
         return (raw_field.strip(" "), raw_value.strip(" "))
 
 
