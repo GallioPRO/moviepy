@@ -12,6 +12,7 @@ from PIL import Image
 
 import pytest
 
+from moviepy.audio.io.ffmpeg_audiowriter import FFMPEG_AudioWriter
 from moviepy.video.compositing.concatenate import concatenate_videoclips
 from moviepy.video.io.ffmpeg_writer import (
     FFMPEG_VideoWriter,
@@ -328,6 +329,24 @@ def test_write_frame_makes_no_copy():
             tracemalloc.stop()
 
     assert peak < frame.nbytes / 10
+
+
+@pytest.mark.parametrize(
+    ("writer_class", "method"),
+    ((FFMPEG_VideoWriter, "write_frame"), (FFMPEG_AudioWriter, "write_frames")),
+)
+def test_error_output_that_is_not_utf8(writer_class, method):
+    """The reason of a failure is reported, whatever bytes come with it."""
+    code = (
+        "import sys;"
+        "sys.stderr.buffer.write(b'caf\\xe9.mp4: Unknown encoder');"
+        "sys.exit(1)"
+    )
+    writer = _writer_to(writer_class, code)
+    # ffmpeg ends without reading anything, before or while the data is written
+    with pytest.raises(OSError, match="caf\ufffd.mp4: Unknown encoder"):
+        getattr(writer, method)(np.zeros((1000, 1000, 4), dtype="uint8"))
+    writer.close()
 
 
 if __name__ == "__main__":

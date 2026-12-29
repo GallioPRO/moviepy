@@ -72,6 +72,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fixed videos with side data without a colon in the output of FFmpeg up to 8.0, like HDR10 with `MaxCLL`, not being opened
 - Fixed rotated videos being squashed with FFmpeg 8.1 and later, which print `Display Matrix` instead of `displaymatrix`
 - Fixed `.mov` videos with a timecode track not being opened with FFmpeg 9, which prints `Stream group` lines for them
+- Fixed the reason of a failed export being hidden by a `UnicodeDecodeError` when the output of FFmpeg isn't valid UTF-8
 
 ## [v2.0.0.dev2](https://github.com/zulko/moviepy/tree/v2.0.0.dev2) (2020-10-05)
 
