@@ -556,8 +556,6 @@ class FFmpegInfosParser:
                 # Chapter data line
                 if self._current_chapter:
                     # there is a previews chapter?
-                    if len(input_chapters) < self._current_chapter["input_number"] + 1:
-                        input_chapters.append([])
                     # include in the chapters by input matrix
                     input_chapters[self._current_chapter["input_number"]].append(
                         self._current_chapter
@@ -569,6 +567,8 @@ class FFmpegInfosParser:
                     line,
                 )
                 input_number, chapter_number, start, end = chapter_data_match.groups()
+                if len(input_chapters) < int(input_number) + 1:
+                    input_chapters.append([])
 
                 # start building the chapter
                 self._current_chapter = {

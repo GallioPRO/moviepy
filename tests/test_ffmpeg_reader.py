@@ -695,6 +695,59 @@ At least one output file must be specified"""
     assert len(d["inputs"][0]["streams"]) == 2
 
 
+_CHAPTER_STREAMS = {
+    "plain": """
+  Stream #0:0[0x1]: Video: h264 (High), yuv420p, 320x180, 314 kb/s, 25 fps (default)
+    Metadata:
+      handler_name    : VideoHandler""",
+    "rotated": """
+  Stream #0:0[0x1]: Video: h264 (High), yuv420p, 320x180, 314 kb/s, 25 fps (default)
+    Metadata:
+      handler_name    : VideoHandler
+    Side data:
+      displaymatrix: rotation of 90.00 degrees""",
+    "timecode group": """
+  Stream group #0:0[0x3]: Track Reference:
+    Stream #0:0[0x1]: Video: h264 (High), yuv420p, 320x180, 314 kb/s, 25 fps (default)
+      Metadata:
+        timecode        : 01:00:00:00
+    Stream #0:2[0x3](eng): Data: none (tmcd / 0x64636D74), 0 kb/s""",
+}
+
+
+@pytest.mark.parametrize("streams", _CHAPTER_STREAMS)
+@pytest.mark.parametrize("with_title", (True, False))
+@pytest.mark.parametrize("n_chapters", (0, 1, 2, 3))
+def test_number_of_chapters(n_chapters, with_title, streams):
+    """Exactly one chapter once raised an IndexError."""
+    infos = """Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'clip.mov':
+  Metadata:
+    major_brand     : qt
+  Duration: 00:00:02.00, start: 0.000000, bitrate: 399 kb/s"""
+    if n_chapters:
+        infos += "\n  Chapters:"
+    for i in range(n_chapters):
+        infos += f"\n    Chapter #0:{i}: start {i}.000000, end {i + 1}.000000"
+        if with_title:
+            infos += f"\n      Metadata:\n        title           : Part {i}"
+    infos += _CHAPTER_STREAMS[streams]
+    infos += "\nAt least one output file must be specified"
+
+    d = FFmpegInfosParser(infos, "clip.mov").parse()
+
+    chapters = d["inputs"][0].get("chapters", [])
+    assert [(c["chapter_number"], c["start"], c["end"]) for c in chapters] == [
+        (i, i, i + 1) for i in range(n_chapters)
+    ]
+    if with_title:
+        titles = [c["metadata"]["title"] for c in chapters]
+        assert titles == [f"Part {i}" for i in range(n_chapters)]
+    assert d["video_size"] == [320, 180]
+    assert d["video_fps"] == 25
+    assert d.get("video_rotation", 0) == (90 if streams == "rotated" else 0)
+    assert d["inputs"][0]["streams"][0]["stream_type"] == "video"
+
+
 def test_sequential_frame_pos():
     """test_video.mp4 contains 5 frames at 1 fps.
     Each frame is 1x1 pixels and the sequence is Red, Green, Blue, Black, White.
