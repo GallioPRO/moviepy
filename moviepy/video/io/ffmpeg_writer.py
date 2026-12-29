@@ -142,7 +142,11 @@ class FFMPEG_VideoWriter:
     def write_frame(self, img_array):
         """Writes one frame in the file."""
         try:
-            self.proc.stdin.write(img_array.tobytes())
+            # a pipe takes only arrays whose rows lie one after the other in memory
+            if not img_array.flags["C_CONTIGUOUS"]:
+                img_array = img_array.copy(order="C")
+
+            self.proc.stdin.write(img_array)
         except IOError as err:
             _, ffmpeg_error = self.proc.communicate()
             if ffmpeg_error is not None:
